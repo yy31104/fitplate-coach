@@ -2,126 +2,38 @@
 
 ## Overview
 
-FitPlate Coach is a mobile-first web app with a Next.js frontend and FastAPI backend. The current implementation is local-demo-ready: deterministic mock analysis is the default, fake-provider analysis exercises the AI adapter without network calls, and real OpenAI analysis is available only behind explicit local flags, a server-side key, and a cost cap.
+FitPlate Coach runs a Next.js interface and a FastAPI service on the same machine. The browser shows the original portion estimate beside a correction. The API owns the calculation, so a change in grams has the same effect whether the first estimate came from an example or a provider.
 
-The architecture should keep these concerns separate:
+[API contract](API_CONTRACT.md) · [Data handling](DATA_MAP.md) · [Browser tests](../apps/web/e2e/food-analysis.spec.ts) · [Evaluation workflow](runbooks/eval-maintenance.md)
 
-- User experience.
-- Backend API contracts.
-- AI provider integration.
-- Schema validation.
-- Safety checks.
-- Model run logging.
-- User corrections.
-- Future async media processing.
+## Request flow
 
-## Current Repository State
+1. The [food page](../apps/web/src/app/food/new/page.tsx) validates the selected file. The default flow sends metadata. The upload option sends the image as multipart data.
+2. The [food routes](../apps/api/app/routers/food.py) call the selected [analyzer](../apps/api/app/ai/analyzer.py). The default returns a deterministic sample. A local fake exercises the provider interface. The optional OpenAI provider uses a server-side key and can incur charges.
+3. The server validates the [response schema](../apps/api/app/schemas/food.py) and [checks item and total estimates](../apps/api/app/nutrition.py). The page displays the result, confidence and assumptions.
+4. The [portion editor](../apps/web/src/app/food/new/_components/FoodItemRow.tsx) sends the new weight for recalculation. The client keeps both values until reload. Summary logs remain separate from page state.
 
-The repository currently contains the first minimal monorepo scaffold:
+The app runs locally without user accounts. The [product plan](PRD.md) covers longer-term uses such as persistence and video processing. The current API is scoped to food photos.
 
-- `apps/web`: Next.js, TypeScript, Tailwind home page and `/food/new` flow.
-- `apps/api`: FastAPI app exposing `GET /api/v0/health`.
-- `apps/web`: `/food/new` food analysis and correction flow.
-- `apps/api`: `POST /api/v0/food/analyze/metadata` (deprecated alias `/analyze/mock`), multipart `POST /api/v0/food/analyze`, and `POST /api/v0/food/corrections/mock`.
-- Analyzer adapter with mock, fake-provider, and local-demo OpenAI provider paths.
-- Prompt registry, summary-only `model_run.v1` JSONL logs, cost cap, and deterministic evaluation cases.
+## API versioning
 
-There is no authentication, database, persistent file storage, video processing, Docker setup, production deployment, or real provider call in CI.
+The API exposes `GET /api/v0/health`, metadata and multipart food analysis, and portion recalculation. The [contract](API_CONTRACT.md#endpoints) lists request and response examples for each route. Keep incompatible schema changes under a separate version.
 
-## Planned High-Level System
+For local development the API accepts browser requests from `http://127.0.0.1:3000` and `http://localhost:3000`. Keep provider credentials on the server and out of responses, logs, source control and frontend bundles.
 
-```text
-Mobile browser
-  -> Next.js frontend
-  -> FastAPI backend
-  -> Analysis service boundary
-  -> Mock analyzer in v0
-  -> Real AI provider in v1+
-```
+## Metadata and image uploads
 
-Future persistence and operations:
+| Endpoint | Request | Behavior |
+| --- | --- | --- |
+| `POST /api/v0/food/analyze/metadata` | File metadata as JSON | The default analyzer returns sample data. In OpenAI mode the route returns `422 image_required` without calling the provider. |
+| `POST /api/v0/food/analyze/mock` | The same JSON | Deprecated alias of the metadata route. The response includes deprecation headers. |
+| `POST /api/v0/food/analyze` | Multipart field `image` | Checks the declared content type and byte count. Only the explicitly configured vision provider sends an image off the machine. |
 
-```text
-FastAPI backend
-  -> Database
-  -> Object storage
-  -> Model run log table
-  -> Evaluation dataset
-  -> Cost and latency tracking
-```
-
-Future video processing:
-
-```text
-Frontend video upload
-  -> FastAPI creates analysis job
-  -> Object storage stores source video
-  -> Queue receives job
-  -> Worker performs video processing
-  -> Results stored by job id
-  -> Frontend polls for status
-```
-
-## Frontend Responsibilities
-
-Future Next.js responsibilities:
-
-- Mobile-first upload and correction flows.
-- Clear display of uncertainty and confidence.
-- Food item and portion correction controls.
-- Safe, non-medical copy.
-- Loading, error, and low-confidence states.
-- Result rendering from structured API responses.
-
-Frontend should not:
-
-- Contain AI provider secrets.
-- Treat unvalidated AI output as trusted.
-- Present estimates as exact.
-- Hide safety or uncertainty fields returned by the backend.
-
-## Backend Responsibilities
-
-Future FastAPI responsibilities:
-
-- Define stable API contracts.
-- Validate request payloads and response schemas.
-- Route v0 requests to mock analyzers.
-- Route v1+ requests to AI provider adapters.
-- Apply safety checks.
-- Log summary-only model runs for analysis and correction routes.
-- Store user corrections when persistence is introduced.
-- Keep provider-specific details behind service boundaries.
-
-## API Versioning
-
-All first backend endpoints should live under `/api/v0/`. The initial scaffold endpoint is `GET /api/v0/health`. Food analysis currently exposes both the metadata-only mock endpoint `POST /api/v0/food/analyze/mock` and the multipart upload transport `POST /api/v0/food/analyze`. Future production food analysis and correction endpoints should use the same version prefix.
-
-Do not expose unversioned endpoints. If request or response schemas change incompatibly later, introduce a new API version instead of silently changing `/api/v0/` behavior.
-
-For local development, the API allows CORS from `http://127.0.0.1:3000` and `http://localhost:3000`. Do not use wildcard CORS for this app.
-
-## Secret Management
-
-Future AI provider keys and storage credentials must come from environment variables or a managed secret store. Secrets must never be committed, bundled into frontend code, returned in API responses, or written to logs.
-
-## Food Mock Metadata
-
-The mock food milestone sends JSON file metadata only to `POST /api/v0/food/analyze/metadata`. The frontend validates one selected image file locally and sends filename, content type, size in bytes, and last modified time. Image bytes are not uploaded or stored.
-
-The backend returns structured mock `FoodAnalysis` JSON and validates metadata with the same type and size boundaries. The endpoint must not use `UploadFile`, `multipart/form-data`, storage, AI calls, authentication, or database writes.
-
-## Image Upload Route
-
-`POST /api/v0/food/analyze` accepts a direct `multipart/form-data` request with one file field named `image`. This route is the upload transport for food analysis, while `/api/v0/food/analyze/mock` remains the metadata-only deterministic test endpoint and is not deprecated.
-
-The upload route uses a multipart spool threshold above the 10 MB app-level cap, so accepted uploads within that cap stay in memory at the framework parser layer. Application code then reads bytes synchronously with a hard size cap, validates the declared content type and actual byte count, and discards the byte buffer at request scope end. It never persists image bytes and never writes them to disk, model-run logs, responses, or errors. Filenames are not used as filesystem paths and are truncated before logging.
-
-The analyzer receives a metadata-shaped `FoodAnalyzeMockRequest` built from the upload: filename, content type, actual byte count, and `last_modified_ms=0`. It also receives an `ImageRef` with request-scoped bytes. Mock and fake-provider paths remain deterministic; the OpenAI provider can receive those bytes only when local-demo real AI flags and a server-side key are configured. Future production versions may move to signed object-storage uploads when media retention, user accounts, and larger files are intentionally introduced.
+For accepted uploads within the 10 MB limit, the multipart parser keeps the file in memory. An `ImageRef` holds the image for the request. The application discards the buffer after processing and keeps the image out of logs, responses and errors. The local log can include a shortened filename, type, transport and byte count. See the [alias checks](../apps/api/tests/test_analyze_metadata_alias.py) and [missing-image tests](../apps/api/tests/test_image_required.py).
 
 ## Food Analysis Contract
 
-Food analysis should use structured JSON. A future schema should include:
+The [FoodAnalysis model](../apps/api/app/schemas/food.py#L92) defines the response. The schema sketch below illustrates the field types. For valid examples, use the [API contract](API_CONTRACT.md#foodanalysis).
 
 ```json
 {
@@ -180,7 +92,7 @@ Food analysis should use structured JSON. A future schema should include:
 }
 ```
 
-MVP v0 can use deterministic mock data that follows this shape. The schema should be treated as the product contract even before real AI exists.
+The default analyzer and the two provider modes return this same response shape.
 
 Mock endpoint errors use a structured envelope:
 
@@ -208,7 +120,7 @@ The correction object is the canonical contract for v0 food corrections.
 | `correction_timestamp` | string | yes | ISO-8601 timestamp. |
 | `correction_source` | string | yes | For v0, always `user`. |
 
-Future versions may add optional fields for prompt version, model id, or evaluation consent. Do not add those to MVP v0 correction payloads because v0 has no auth, database, or persisted correction records.
+The correction payload is independent of model and prompt versions. The server uses the supplied portion and calorie density to recompute the estimate.
 
 ## Mock Calorie Recalculation
 
@@ -260,49 +172,13 @@ Use only these code-ready `safety_flags` values unless this document and the sch
 | `unsupported_exercise` | Exercise analysis receives a movement other than the supported squat scope. |
 | `schema_validation_failed` | AI or mock output fails the expected structured schema. |
 
-## User Correction Loop
+## User correction loop
 
-Corrections are a core product feature, not a secondary edit screen.
+A correction includes the item ID, original and revised weights, and both calorie ranges. The [API tests](../apps/api/tests/test_food_corrections_mock.py) exercise the returned fields. The [browser checks](../apps/web/e2e/food-analysis.spec.ts) verify that editing a portion updates the display and marks the corrected result.
 
-The correction object sub-schema above is the canonical shape for food corrections. Other docs should reference that schema instead of redefining correction fields.
+## Prompt registry
 
-Production uses:
-
-- Improve user trust.
-- Build evaluation examples.
-- Detect recurring model failure modes.
-- Estimate model error by food category.
-
-## Prompt Versioning
-
-Real AI prompts should be versioned like application code.
-
-Each AI request should record:
-
-- Prompt name.
-- Prompt version.
-- Schema version.
-- Model name.
-- Provider.
-- Runtime parameters.
-- Safety policy version.
-
-Prompt changes should be evaluated against fixed examples before being promoted.
-
-## Prompt Registry
-
-The API contains an internal prompt registry for future AI adapters. Prompt
-artifacts live under `apps/api/prompts/`, and `app.ai.prompts.get_prompt`
-loads registered prompt records with name, version, target schema version,
-status, creation date, and prompt body.
-
-The initial `food_analysis` `v1` prompt targets `food_analysis.v1` but is not
-used by the live mock food route. It exists so real AI integration can start
-from a versioned prompt contract instead of an ad hoc string.
-
-Fixed food-analysis evaluation cases live under `apps/api/evaluation/` and run
-against the deterministic mock analyzer today. Future AI adapters should use
-the same case structure for prompt regression checks before promotion.
+The [prompt loader](../apps/api/app/ai/prompts.py) reads registered versions from `apps/api/prompts/`. The provider-backed analyzer loads the active food analysis prompt and checks its response against `food_analysis.v1`. The default sample analyzer runs without a model call. [Registry tests](../apps/api/tests/test_prompt_registry.py) and [evaluation fixtures](../apps/api/evaluation/food_analysis/) cover different parts of this path.
 
 ## Analyzer Adapter
 
@@ -370,100 +246,24 @@ media, raw full request bodies, raw full responses, secrets, or provider keys.
 For multipart food uploads, logs include filename, content type, transport, and
 actual byte count only.
 
-## Cost Tracking
+## Cost tracking
 
-Cost tracking should be added before real AI usage is open-ended.
-
-Track:
-
-- Cost per analysis.
-- Cost by model.
-- Cost by feature.
-- Failed-call cost.
-- Average cost per active user.
-- Monthly budget thresholds.
+The [local cost check](../apps/api/app/ai/cost.py) sums the current month’s recorded provider costs before a request. A positive cap blocks another call once the recorded sum reaches it. A zero cap disables this check. A missing log counts as zero, so this is a local estimate and cannot enforce a provider billing limit. See the [cost tests](../apps/api/tests/test_cost.py).
 
 ## Privacy and Data Handling
 
-Food photos and exercise videos are health-adjacent personal data. Future implementation should treat them carefully even if the app is not medical.
+Food photos and filenames can reveal sensitive personal information.
 
-Privacy expectations:
+The web client stores the analysis in React state. The API stores local run summaries and has no account database or media archive. Keep real photos out of test fixtures and use the controlled samples in the evaluation suite. See the [data map](DATA_MAP.md) for retention and deletion instructions.
 
-- Minimize retention by default.
-- Store media in object storage, not directly in logs.
-- Use references in model run logs.
-- Provide deletion paths once users and persistence exist.
-- Avoid using uploaded media for evaluation unless users opt in or the project explicitly documents the policy.
-- Keep secrets out of the frontend.
-- Treat GDPR/CCPA-style access and deletion requirements as a future production concern once accounts or persistent personal data exist.
+## Testing and evaluation
 
-## Future Async Video Pipeline
+| Question | Check |
+| --- | --- |
+| What crosses the network for each transport? | [Metadata tests](../apps/api/tests/test_food_analyze_metadata.py) and [upload tests](../apps/api/tests/test_food_analyze_upload.py) |
+| Do the item estimates add up? | [Numerical consistency](../apps/api/tests/test_calorie_consistency.py) |
+| Do different analyzers honor the same interface? | [Adapter contract](../apps/api/tests/test_analyzer_adapter.py) |
+| Which fields reach the run logs? | [Logging checks](../apps/api/tests/test_model_run_logging.py) |
+| What does the user see after editing a portion? | [Playwright scenarios](../apps/web/e2e/food-analysis.spec.ts) |
 
-Video processing should be async because files can be large and analysis can be slow.
-
-Planned flow:
-
-1. Frontend uploads video through the future approved upload mechanism.
-2. Backend stores metadata and creates a job.
-3. Job starts with status `queued`.
-4. Worker retrieves video from object storage.
-5. Worker extracts frames or pose data.
-6. Worker runs squat-specific analysis.
-7. Worker stores structured result.
-8. Backend exposes job status and result.
-9. Frontend polls the job status endpoint until completion, failure, or expiry.
-
-The first async video implementation should use polling, not SSE or WebSockets. A reasonable starting point is `GET /api/v0/video/jobs/{job_id}` every 2-5 seconds with a retry limit and job expiry. SSE or WebSockets may replace polling later only if production requirements justify persistent connections.
-
-Job states:
-
-- `queued`
-- `processing`
-- `completed`
-- `failed`
-- `expired`
-
-Video result contract should include:
-
-- Movement type.
-- Rep count or phase observations, if reliable.
-- Frame-quality warnings.
-- Technique observations.
-- Confidence.
-- Non-clinical feedback.
-- Safety disclaimers.
-
-MVP v0 must not implement this pipeline.
-
-## Error Handling
-
-Expected future error classes:
-
-- Invalid upload.
-- Unsupported file type.
-- Low image or video quality.
-- AI schema validation failure.
-- AI provider timeout.
-- Safety policy block.
-- Job failure.
-
-Errors should be user-readable without exposing internals.
-
-## Testing and Evaluation Strategy
-
-Future test layers:
-
-- Unit tests for deterministic calorie recomputation.
-- Schema validation tests.
-- API contract tests.
-- UI state tests for loading, error, correction, and low-confidence states.
-- Prompt regression tests.
-- Evaluation runs against fixed datasets.
-
-AI evaluation should track:
-
-- Valid JSON rate.
-- Safety compliance.
-- Estimate error after user correction.
-- Low-confidence calibration.
-- Regression by prompt version.
+The [API error envelope](API_CONTRACT.md#error-envelope) gives clients a stable code and message. Automated tests use controlled inputs. The [Nutrition5k evaluation](evaluation/NUTRITION5K.md) documents a separate dataset and its measurement limits.

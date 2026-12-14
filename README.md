@@ -85,7 +85,7 @@ Mock and fake providers make the correction flow and failure cases repeatable. L
 ## Limits
 
 - The default demo returns sample estimates; actual image recognition requires the optional provider setup. Calorie estimates are not medical or dietary advice.
-- Analyses and corrections live in browser state and disappear on reload. Grams can be corrected; food names cannot yet be changed.
+- The portion editor changes the weight in grams and keeps the original food name. Reloading the page clears the analysis and edits.
 - Real-provider mode sends the photo to OpenAI and incurs API costs. Its local spending check is disabled when the configured cap is zero; see the [runbook](docs/runbooks/real-ai-local.md).
 
 ## Docs

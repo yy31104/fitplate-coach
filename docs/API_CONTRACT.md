@@ -869,9 +869,8 @@ The API has no authentication in v0. It must not be exposed on a public host unt
 
 CORS is restricted to `http://127.0.0.1:3000` and `http://localhost:3000` in the development configuration. Do not deploy with wildcard CORS origins.
 
-## Planned Endpoints
+## Correction lifetime
 
-These endpoints are planned but not implemented. Their contracts are intentionally not defined here.
+`POST /api/v0/food/corrections/mock` returns the new calculation and its original values. The client keeps the result for the open page. Reloading the page clears the correction.
 
-- `POST /api/v0/food/corrections`: persisted correction endpoint. Not yet implemented. Will store corrections in a database.
-- `POST /api/v0/exercise/analyze/mock`: mock squat form feedback.
+The v0 API includes food analysis and portion recalculation. It has no database endpoint for storing edits or route for exercise analysis. The [product plan](PRD.md) describes those separate use cases.

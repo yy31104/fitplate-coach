@@ -4,11 +4,7 @@
 ![Next.js](https://img.shields.io/badge/Next.js-16-AD7F2B?style=flat-square&labelColor=25292E)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-AD7F2B?style=flat-square&labelColor=25292E)
 
-A food photo can show the ingredients and still hide the portion size.
-
-FitPlate Coach lets you select a food photo, inspect estimated items and calorie ranges, and correct each portion in grams. The API recomputes the range while the interface keeps the original estimate beside your correction. The included demo uses deterministic sample estimates.
-
-Personal project. Built with AI assistance.
+FitPlate Coach shows how a change in portion size affects a calorie estimate. Select a food photo, correct an item’s weight in grams and compare the recalculated range with the original. The local demo uses fixed sample estimates.
 
 [Run locally](#run-locally) · [Docs](#docs)
 
